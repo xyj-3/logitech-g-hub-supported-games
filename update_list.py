@@ -21,6 +21,42 @@ def embed_list_in_readme(readme, list_body):
     return readme[:start] + "\n\n" + list_body + "\n" + readme[end:]
 
 
+# Matches "Released on June 15, 2026", "Released on Jun 15 2026" and "Released on 15 June 2026", with or without a
+# trailing period. Tags between the words are tolerated, since the notes are HTML.
+RELEASE_DATE_PATTERN = re.compile(
+    r"Released(?:\s|&nbsp;|<[^>]*>)+on(?:\s|&nbsp;|<[^>]*>)+"
+    r"(?:(?P<mdy>[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4})|(?P<dmy>\d{1,2}\s+[A-Za-z]+\.?,?\s+\d{4}))"
+)
+DATE_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y", "%d %B, %Y", "%d %b, %Y")
+
+
+def parse_date(text):
+    text = re.sub(r"\s+", " ", text.replace(".", "")).strip()
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            pass
+    raise ValueError(f"unrecognised date format: {text!r}")
+
+
+def find_release_date(notes_html):
+    """Return the release date (YYYY/MM/DD) of the newest "Released on" entry in the release notes.
+
+    The notes can mention more than one release, so taking the first match can give an old date. Every match is
+    logged to stderr, plus the text around each "Released", so a format change is visible in the workflow log."""
+    dates = []
+    for match in RELEASE_DATE_PATTERN.finditer(notes_html):
+        raw = match.group("mdy") or match.group("dmy")
+        dates.append(parse_date(raw))
+        print(f"release notes date candidate: {raw!r}", file=sys.stderr)
+    if not dates:
+        for m in re.finditer(r"Released", notes_html):
+            print(f"release notes context: {notes_html[max(0, m.start() - 80):m.end() + 120]!r}", file=sys.stderr)
+        raise Exception("release date not found in release notes")
+    return max(dates).strftime("%Y/%m/%d")
+
+
 def main():
     # get the G HUB version number of the repository
     repo_version_file = "ghub_version.txt"
@@ -48,16 +84,7 @@ def main():
             # Explicit encoding: the Windows default (cp1252) can't decode the UTF-8 characters in the release notes
             with open(release_date_file_path, encoding="utf-8") as f:
                 release_date_file = f.read()
-            release_date_match = re.search(r"Released on ([A-Za-z]+ \d{1,2}, \d{4})\.", release_date_file)
-            if release_date_match is None:
-                raise Exception("release date not found in release notes")
-            release_date_pre = release_date_match.group(1)
-            # Try both full month name (%B) and abbreviated month name (%b)
-            try:
-                date_obj = datetime.strptime(release_date_pre, "%B %d, %Y")
-            except ValueError:
-                date_obj = datetime.strptime(release_date_pre, "%b %d, %Y")
-            release_date = date_obj.strftime("%Y/%m/%d")
+            release_date = find_release_date(release_date_file)
         except FileNotFoundError:
             raise Exception("release_notes.html not found")
 
