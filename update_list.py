@@ -57,6 +57,21 @@ def find_release_date(notes_html):
     return max(dates).strftime("%Y/%m/%d")
 
 
+def log_release_notes_diagnostics(version_data, notes_path, notes_html):
+    """Write what G HUB reports about this build and its release notes to stderr (the workflow log), to work out why
+    the release date can lag behind the version."""
+    import os
+    print(f"current.json: {json.dumps(version_data)[:1000]}", file=sys.stderr)
+    print(f"release notes: {notes_path} ({len(notes_html)} chars, modified "
+          f"{datetime.fromtimestamp(os.path.getmtime(notes_path)):%Y-%m-%d %H:%M})", file=sys.stderr)
+    depots = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(notes_path))))
+    for name in sorted(os.listdir(depots)):
+        print(f"depot: {name} (modified {datetime.fromtimestamp(os.path.getmtime(os.path.join(depots, name))):%Y-%m-%d})",
+              file=sys.stderr)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", notes_html)).strip()
+    print(f"release notes text (first 1500 chars): {text[:1500]}", file=sys.stderr)
+
+
 def main():
     # get the G HUB version number of the repository
     repo_version_file = "ghub_version.txt"
@@ -84,6 +99,7 @@ def main():
             # Explicit encoding: the Windows default (cp1252) can't decode the UTF-8 characters in the release notes
             with open(release_date_file_path, encoding="utf-8") as f:
                 release_date_file = f.read()
+            log_release_notes_diagnostics(version_data, release_date_file_path, release_date_file)
             release_date = find_release_date(release_date_file)
         except FileNotFoundError:
             raise Exception("release_notes.html not found")
