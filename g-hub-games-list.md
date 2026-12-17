@@ -1,6 +1,6 @@
 # Logitech G HUB supported games list
 
-This is a list of games supported by Logitech G HUB software. It is accurate as of G HUB version 2026.7, released on 2026/06/15.
+This is a list of games supported by Logitech G HUB software. It is accurate as of G HUB version 2026.8, released on 2026/06/15.
 
 There are 845 games on this list.
 
