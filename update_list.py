@@ -4,6 +4,7 @@ with LGHUB installed at the default location."""
 import json
 import re
 import sys
+import urllib.request
 from datetime import datetime
 
 # The games list is also embedded in README.md between these two markers
@@ -57,6 +58,30 @@ def find_release_date(notes_html):
     return max(dates).strftime("%Y/%m/%d")
 
 
+# G HUB's official release notes page. It is a server-rendered Next.js page with the list of releases (version and
+# release date) embedded as JSON, so no browser is needed.
+RELEASE_NOTES_URL = "https://marketplace.logi.com/releasenotes/ghub/en"
+
+
+def fetch_official_release_date(version):
+    """Return the release date (YYYY/MM/DD) of this full G HUB version (e.g. 2026.8.1050085) from the official release
+    notes page. An entry's version can name several builds ("2026.8.1050084 & 2026.8.1050085"), so match on the build.
+    Returns None if the page can't be read or has no entry for this version."""
+    try:
+        request = urllib.request.Request(RELEASE_NOTES_URL, headers={"User-Agent": "g-hub-games-list-updater"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            page = response.read().decode("utf-8")
+        match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+        releases = json.loads(match.group(1))["props"]["pageProps"]["releaseNotes"]
+        for release in releases:
+            if version in re.split(r"[\s&,]+", release["version"]):
+                return parse_date(release["releaseDate"]).strftime("%Y/%m/%d")
+        print(f"{RELEASE_NOTES_URL} has no entry for {version}", file=sys.stderr)
+    except Exception as e:  # any failure here falls back to the notes installed with G HUB
+        print(f"Could not get the release date from {RELEASE_NOTES_URL}: {e!r}", file=sys.stderr)
+    return None
+
+
 def main():
     # get the G HUB version number of the repository
     repo_version_file = "ghub_version.txt"
@@ -78,15 +103,17 @@ def main():
         raise Exception("current.json not found")
 
     if version != version_repo:  # update g-hub-games-list.md
-        # Get the release date
-        release_date_file_path = f"C:/ProgramData/LGHUB/depots/{build_id}/release_notes/notes/index.html"
-        try:
-            # Explicit encoding: the Windows default (cp1252) can't decode the UTF-8 characters in the release notes
-            with open(release_date_file_path, encoding="utf-8") as f:
-                release_date_file = f.read()
-            release_date = find_release_date(release_date_file)
-        except FileNotFoundError:
-            raise Exception("release_notes.html not found")
+        # Get the release date. The official release notes page is the source of truth: the notes installed with
+        # G HUB can still carry an older release's date (2026.6 to 2026.8 all said June 15, 2026).
+        release_date = fetch_official_release_date(version)
+        if release_date is None:
+            release_date_file_path = f"C:/ProgramData/LGHUB/depots/{build_id}/release_notes/notes/index.html"
+            try:
+                # Explicit encoding: the Windows default (cp1252) can't decode the UTF-8 characters in the release notes
+                with open(release_date_file_path, encoding="utf-8") as f:
+                    release_date = find_release_date(f.read())
+            except FileNotFoundError:
+                raise Exception("release_notes.html not found")
 
         # Create the new version of the list
         data_file_path = "C:/Program Files/LGHUB/data/applications.json"
