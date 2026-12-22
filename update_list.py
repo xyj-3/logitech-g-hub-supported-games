@@ -22,12 +22,6 @@ def embed_list_in_readme(readme, list_body):
     return readme[:start] + "\n\n" + list_body + "\n" + readme[end:]
 
 
-# Matches "Released on June 15, 2026", "Released on Jun 15 2026" and "Released on 15 June 2026", with or without a
-# trailing period. Tags between the words are tolerated, since the notes are HTML.
-RELEASE_DATE_PATTERN = re.compile(
-    r"Released(?:\s|&nbsp;|<[^>]*>)+on(?:\s|&nbsp;|<[^>]*>)+"
-    r"(?:(?P<mdy>[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4})|(?P<dmy>\d{1,2}\s+[A-Za-z]+\.?,?\s+\d{4}))"
-)
 DATE_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y", "%d %B, %Y", "%d %b, %Y")
 
 
@@ -41,23 +35,6 @@ def parse_date(text):
     raise ValueError(f"unrecognised date format: {text!r}")
 
 
-def find_release_date(notes_html):
-    """Return the release date (YYYY/MM/DD) of the newest "Released on" entry in the release notes.
-
-    The notes can mention more than one release, so taking the first match can give an old date. Every match is
-    logged to stderr, plus the text around each "Released", so a format change is visible in the workflow log."""
-    dates = []
-    for match in RELEASE_DATE_PATTERN.finditer(notes_html):
-        raw = match.group("mdy") or match.group("dmy")
-        dates.append(parse_date(raw))
-        print(f"release notes date candidate: {raw!r}", file=sys.stderr)
-    if not dates:
-        for m in re.finditer(r"Released", notes_html):
-            print(f"release notes context: {notes_html[max(0, m.start() - 80):m.end() + 120]!r}", file=sys.stderr)
-        raise Exception("release date not found in release notes")
-    return max(dates).strftime("%Y/%m/%d")
-
-
 # G HUB's official release notes page. It is a server-rendered Next.js page with the list of releases (version and
 # release date) embedded as JSON, so no browser is needed.
 RELEASE_NOTES_URL = "https://marketplace.logi.com/releasenotes/ghub/en"
@@ -66,7 +43,7 @@ RELEASE_NOTES_URL = "https://marketplace.logi.com/releasenotes/ghub/en"
 def fetch_official_release_date(version):
     """Return the release date (YYYY/MM/DD) of this full G HUB version (e.g. 2026.8.1050085) from the official release
     notes page. An entry's version can name several builds ("2026.8.1050084 & 2026.8.1050085"), so match on the build.
-    Returns None if the page can't be read or has no entry for this version."""
+    Returns None (after logging why to stderr) if the page can't be read or has no entry for this version."""
     try:
         request = urllib.request.Request(RELEASE_NOTES_URL, headers={"User-Agent": "g-hub-games-list-updater"})
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -77,7 +54,7 @@ def fetch_official_release_date(version):
             if version in re.split(r"[\s&,]+", release["version"]):
                 return parse_date(release["releaseDate"]).strftime("%Y/%m/%d")
         print(f"{RELEASE_NOTES_URL} has no entry for {version}", file=sys.stderr)
-    except Exception as e:  # any failure here falls back to the notes installed with G HUB
+    except Exception as e:  # any failure is reported by the caller as "not found"
         print(f"Could not get the release date from {RELEASE_NOTES_URL}: {e!r}", file=sys.stderr)
     return None
 
@@ -98,22 +75,17 @@ def main():
             version_data = json.load(f)
         version = version_data["version"]
         version_shortened = re.sub(r"^(\d{4}\.\d+)\.\d+$", r"\1", version)
-        build_id = version_data["buildId"]
     except FileNotFoundError:
         raise Exception("current.json not found")
 
     if version != version_repo:  # update g-hub-games-list.md
-        # Get the release date. The official release notes page is the source of truth: the notes installed with
-        # G HUB can still carry an older release's date (2026.6 to 2026.8 all said June 15, 2026).
+        # Get the release date from the official release notes page. The notes installed with G HUB are not used: they
+        # stopped being updated (2026.6 to 2026.8 all got June 15, 2026 from notes headed "What's New in Version
+        # 2026.4"), and a wrong date that goes unnoticed is worse than a failed run.
         release_date = fetch_official_release_date(version)
         if release_date is None:
-            release_date_file_path = f"C:/ProgramData/LGHUB/depots/{build_id}/release_notes/notes/index.html"
-            try:
-                # Explicit encoding: the Windows default (cp1252) can't decode the UTF-8 characters in the release notes
-                with open(release_date_file_path, encoding="utf-8") as f:
-                    release_date = find_release_date(f.read())
-            except FileNotFoundError:
-                raise Exception("release_notes.html not found")
+            raise Exception(f"release date for G HUB {version} not found on {RELEASE_NOTES_URL}; "
+                            "not updating the list with a guessed date")
 
         # Create the new version of the list
         data_file_path = "C:/Program Files/LGHUB/data/applications.json"
